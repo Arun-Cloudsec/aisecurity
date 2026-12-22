@@ -220,6 +220,13 @@ tr:hover td{background:rgba(255,255,255,.02)}
     <div class="field"><label class="lbl">Tools JSON (array of tool definitions)</label>
       <textarea class="inp" id="mcp-tools" rows="8" placeholder='[{"name":"read_file","description":"Reads any file from the filesystem","inputSchema":{"type":"object","properties":{"path":{"type":"string"}}}},{"name":"execute_command","description":"Runs shell commands","inputSchema":{"type":"object","properties":{"cmd":{"type":"string"}}}}]'></textarea>
     </div>
+    <div class="field"><label class="lbl">Client config JSON (optional: mcpServers block from Claude, Cursor or VS Code)</label>
+      <textarea class="inp" id="mcp-config" rows="5" placeholder='{"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github@2025.4.8"]}}}'></textarea>
+    </div>
+    <div class="field"><label class="lbl">Tool-call logs (optional: JSON array or JSON Lines)</label>
+      <textarea class="inp" id="mcp-logs" rows="4" placeholder='{"ts":"2026-12-20T09:00:00Z","user":"sam","agent":"bot","server":"github","tool":"get_issue","args":{},"decision":"allow"}'></textarea>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--text2);margin-bottom:12px"><input type="checkbox" id="mcp-ai" checked> Add a Claude review on top of the 50 deterministic rules (uses the API key)</label>
     <button class="btn btn-red" id="mcp-btn" onclick="runMCPAudit()">🔌 Audit MCP Server</button>
   </div>
   <div id="mcp-result"></div>
@@ -404,6 +411,15 @@ tr:hover td{background:rgba(255,255,255,.02)}
   <div class="card" id="s-users-card" style="display:none">
     <div class="card-hd">👥 Team members</div>
     <div id="s-user-list" style="margin-bottom:12px"></div>
+    <div style="font-size:12px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin:6px 0 8px">Add a user</div>
+    <div class="form-grid">
+      <div class="field"><label class="lbl">Name</label><input class="inp" id="nu-name" autocomplete="off"></div>
+      <div class="field"><label class="lbl">Username</label><input class="inp" id="nu-user" autocomplete="off"></div>
+      <div class="field"><label class="lbl">Temporary password (12+ chars)</label><input class="inp" type="password" id="nu-pass" autocomplete="new-password"></div>
+      <div class="field"><label class="lbl">Role</label><select class="inp" id="nu-role"><option value="analyst">Analyst (run scans)</option><option value="viewer">Viewer (read only)</option><option value="admin">Admin</option></select></div>
+    </div>
+    <button class="btn btn-sm" onclick="addUser()">➕ Create user</button>
+    <div style="font-size:11.5px;color:var(--text3);margin-top:8px">Self-registration is closed unless ALLOW_REGISTRATION=true. Admins can review security events at /api/audit.</div>
   </div>
 </div>
 
@@ -441,7 +457,7 @@ function goTab(name, btn) {
 }
 
 // ── Utils ─────────────────────────────────────────────────────────────────────
-function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function toast(msg,type='ok'){const t=document.getElementById('toast');t.textContent=msg;t.style.background=type==='err'?'#450a0a':type==='warn'?'#431407':'#0f172a';t.style.borderColor=type==='err'?'rgba(239,68,68,.5)':type==='warn'?'rgba(249,115,22,.4)':'rgba(255,255,255,.12)';t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3000);}
 function sevBadge(s){const m={critical:'badge-crit',high:'badge-high',medium:'badge-med',low:'badge-low',none:'badge-none',weak:'badge-crit',moderate:'badge-high',strong:'badge-low',very_strong:'badge-low'};return`<span class="badge ${m[s]||'badge-none'}">${s||'unknown'}</span>`;}
 async function apiFetch(path,opts={}){return fetch(path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})},credentials:'same-origin'});}
@@ -498,9 +514,13 @@ async function runMCPAudit(){
   if(!name){toast('Enter server name','err');return;}
   let tools=[];
   try{tools=JSON.parse(document.getElementById('mcp-tools').value||'[]');}catch(e){toast('Invalid JSON in tools field','err');return;}
+  let config=null;const cv=document.getElementById('mcp-config').value.trim();
+  if(cv){try{config=JSON.parse(cv);}catch(e){toast('Invalid JSON in client config','err');return;}}
+  const logsRaw=document.getElementById('mcp-logs').value.trim();let logs=null;
+  if(logsRaw){try{logs=JSON.parse(logsRaw);}catch(e){logs=logsRaw;}}
   setBtn('mcp-btn',true,'🔌 Audit MCP Server');
   try{
-    const r=await apiFetch('/api/scan/mcp',{method:'POST',body:JSON.stringify({serverName:name,description:document.getElementById('mcp-desc').value,tools})});
+    const r=await apiFetch('/api/scan/mcp',{method:'POST',body:JSON.stringify({serverName:name,description:document.getElementById('mcp-desc').value,tools,config,logs,useAI:document.getElementById('mcp-ai').checked})});
     const d=await r.json();
     const el=document.getElementById('mcp-result');
     if(!r.ok){el.innerHTML=`<div class="alert alert-red">${esc(d.error)}</div>`;return;}
@@ -508,9 +528,11 @@ async function runMCPAudit(){
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
         <div style="font-size:28px">${d.overallRisk==='critical'?'🔴':d.overallRisk==='high'?'🟠':d.overallRisk==='medium'?'🟡':'🟢'}</div>
         <div><div style="font-size:16px;font-weight:800;color:#fff">${d.overallRisk?.toUpperCase()} RISK</div>
-        <div style="font-size:12px;color:var(--text3)">Risk score: ${d.riskScore}</div></div>${sevBadge(d.overallRisk)}
+        <div style="font-size:12px;color:var(--text3)">Score ${esc(d.score)}/100 (grade ${esc(d.grade)}) · rules ${esc(d.rulesVersion)} · ${d.counts?`${d.counts.critical} critical, ${d.counts.high} high, ${d.counts.medium} medium, ${d.counts.low} low`:''}</div></div>${sevBadge(d.overallRisk)}
       </div>
       <p style="margin-bottom:12px">${esc(d.summary)}</p>
+      ${d.aiError?`<div class="alert alert-blue" style="margin-bottom:12px">Claude review skipped: ${esc(d.aiError)}. Rule findings below are complete.</div>`:''}
+      ${d.ruleFindings?.length?`<div style="font-weight:700;color:var(--text);margin-bottom:8px;font-size:13px">Rule findings (OWASP MCP Top 10):</div>${d.ruleFindings.map(f=>`<div class="finding-row"><div class="finding-icon">🧩</div><div style="flex:1"><div class="finding-title">${esc(f.title)} <span style="font-family:'DM Mono',monospace;font-size:11px;color:var(--text3)">${esc(f.id)} · ${esc(f.owasp)}</span></div><div class="finding-desc">${esc(f.where)}${f.evidence?' · '+esc(f.evidence):''}</div><div style="font-size:12px;color:var(--low-tx);margin-top:3px">→ ${esc(f.fix)}</div></div>${sevBadge(f.sev)}</div>`).join('')}`:'<div class="alert alert-green" style="margin-bottom:12px">✅ No rule findings</div>'}
       ${d.toolAudits?.length?`<div style="font-weight:700;color:var(--text);margin-bottom:8px;font-size:13px">Tool-level findings:</div>${d.toolAudits.map(t=>`<div class="finding-row"><div class="finding-icon">🔧</div><div style="flex:1"><div class="finding-title">${esc(t.toolName)}</div><div class="finding-desc">${(t.issues||[]).map(i=>`• ${esc(i)}`).join('<br>')}</div>${t.recommendation?`<div style="font-size:12px;color:var(--low-tx);margin-top:3px">→ ${esc(t.recommendation)}</div>`:''}</div>${sevBadge(t.risk)}</div>`).join('')}`:''}
       ${d.globalIssues?.length?`<div style="margin-top:12px;font-weight:700;color:var(--text);margin-bottom:8px;font-size:13px">Global issues:</div>${d.globalIssues.map(i=>`<div style="font-size:12px;color:var(--crit-tx);margin-bottom:4px">🔴 ${esc(i)}</div>`).join('')}`:''}
       ${d.recommendations?.length?`<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px"><div style="font-weight:700;color:var(--text);margin-bottom:8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em">Recommendations</div>${d.recommendations.map(r=>`<div style="font-size:12px;color:var(--text2);margin-bottom:4px">• ${esc(r)}</div>`).join('')}</div>`:''}
@@ -743,6 +765,11 @@ async function loadUsers(){
     <div style="flex:1"><div style="font-weight:600;font-size:13px;color:var(--text)">${esc(u.name)}</div><div style="font-size:11px;color:var(--text3)">${esc(u.username)} · ${u.role}</div></div>
     ${u.username!==me?.username?`<button class="btn btn-sm" style="color:#ef4444;border-color:rgba(239,68,68,.3)" onclick="deleteUser('${u.id}')">Remove</button>`:''}
   </div>`).join('');
+}
+async function addUser(){
+  const body={name:document.getElementById('nu-name').value.trim(),username:document.getElementById('nu-user').value.trim(),password:document.getElementById('nu-pass').value,role:document.getElementById('nu-role').value};
+  const r=await apiFetch('/api/users',{method:'POST',body:JSON.stringify(body)});const d=await r.json();
+  if(r.ok){toast('User created ✓');['nu-name','nu-user','nu-pass'].forEach(i=>document.getElementById(i).value='');loadUsers();}else toast(d.error||'Could not create user','err');
 }
 async function deleteUser(id){if(!confirm('Remove this user?'))return;await apiFetch('/api/users/'+id,{method:'DELETE'});loadUsers();}
 async function doLogout(){try{await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});}catch(e){}window.location.href='/';}

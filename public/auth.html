@@ -97,7 +97,7 @@ input::placeholder{color:rgba(255,255,255,.2)}
       <div class="ok" id="reg-ok"></div>
       <div class="field"><label>Full Name</label><input type="text" id="reg-name" placeholder="e.g. Fatima Al-Rashid" autocapitalize="words" spellcheck="false"></div>
       <div class="field"><label>Username</label><input type="text" id="reg-user" placeholder="e.g. fatima.rashid" autocapitalize="none" spellcheck="false"></div>
-      <div class="field"><label>Password <span style="font-weight:400;text-transform:none;letter-spacing:0;color:rgba(255,255,255,.2)">(min 8 chars)</span></label>
+      <div class="field"><label>Password <span style="font-weight:400;text-transform:none;letter-spacing:0;color:rgba(255,255,255,.2)">(min 12 chars, mix letters with capitals or digits)</span></label>
         <div class="pw-wrap"><input type="password" id="reg-pass" placeholder="Create a strong password"><button class="eye" onclick="togglePw('reg-pass')" type="button">👁</button></div></div>
       <div class="field"><label>Confirm Password</label>
         <div class="pw-wrap"><input type="password" id="reg-pass2" placeholder="Repeat password"><button class="eye" onclick="togglePw('reg-pass2')" type="button">👁</button></div></div>
@@ -107,7 +107,11 @@ input::placeholder{color:rgba(255,255,255,.2)}
 </div>
 <script>
 checkFirst();
-async function checkFirst(){try{const r=await fetch('/api/auth/check-first');const d=await r.json();if(d.isFirst)document.getElementById('first-note').style.display='block';}catch(e){}}
+let NEED_BOOT=false;
+async function checkFirst(){try{const r=await fetch('/api/auth/check-first');const d=await r.json();if(d.isFirst)document.getElementById('first-note').style.display='block';
+ NEED_BOOT=!!d.bootstrapTokenRequired;if(NEED_BOOT){const f=document.getElementById('reg-pass2').closest('.field');f.insertAdjacentHTML('afterend','<div class="field"><label>Setup token <span style="font-weight:400;text-transform:none;letter-spacing:0;color:rgba(255,255,255,.35)">(from ADMIN_BOOTSTRAP_TOKEN)</span></label><input type="password" id="reg-boot" autocomplete="off"></div>');}
+ if(d.registrationOpen===false){const t=document.getElementById('tab-reg');if(t){t.disabled=true;t.title='Registration is closed. Ask an administrator for an account.';t.style.opacity='.45';}}
+}catch(e){}}
 function showTab(t){['in','reg'].forEach(x=>{document.getElementById('panel-'+x).style.display=x===t?'block':'none';document.getElementById('tab-'+x).classList.toggle('active',x===t);});['in-err','reg-err','reg-ok'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display='none';});}
 function togglePw(id){const el=document.getElementById(id);el.type=el.type==='password'?'text':'password';}
 function setLoading(id,on,txt){const b=document.getElementById(id);b.disabled=on;b.innerHTML=on?'<div class="spin"></div>':txt;}
@@ -127,8 +131,9 @@ async function doRegister(){
   const e=document.getElementById('reg-err'),ok=document.getElementById('reg-ok');e.style.display='none';ok.style.display='none';
   if(!name||!u||!p){e.textContent='Please fill in all fields';e.style.display='block';return;}
   if(p!==p2){e.textContent='Passwords do not match';e.style.display='block';return;}
+  if(p.length<12){e.textContent='Use at least 12 characters';e.style.display='block';return;}
   setLoading('reg-btn',true,'Create account');
-  try{const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,username:u,password:p})});
+  try{const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,username:u,password:p,bootstrapToken:(document.getElementById('reg-boot')||{}).value})});
   const d=await r.json();
   if(d.success){ok.textContent=d.isFirst?'✓ Admin account created! Redirecting…':'✓ Account created! Redirecting…';ok.style.display='block';setTimeout(()=>window.location.href='/app',800);}
   else{setLoading('reg-btn',false,'Create account');e.textContent=d.error||'Registration failed';e.style.display='block';}}
